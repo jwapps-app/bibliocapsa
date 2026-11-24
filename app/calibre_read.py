@@ -87,8 +87,8 @@ def calibre_column_statuses(book_ids) -> dict:
     if ids is not None and not ids:
         return {}
     try:
-        from .routers.settings import get_setting
-        col_read = get_setting("reading_col_read")
+        from . import settings_store
+        col_read = settings_store.get_setting("reading_col_read")
         if not col_read:
             return {}
         from .database import get_conn
@@ -98,7 +98,7 @@ def calibre_column_statuses(book_ids) -> dict:
             if not rc:
                 return {}
             rcid = int(rc["id"])
-            col_date = get_setting("reading_col_date")
+            col_date = settings_store.get_setting("reading_col_date")
             dcid = None
             if col_date:
                 dc = cal.execute("SELECT id FROM custom_columns WHERE label=?", (col_date,)).fetchone()
@@ -144,8 +144,8 @@ def library_owner_id():
     own read log and progress only. Override with the `reading_owner_user_id`
     setting."""
     try:
-        from .routers.settings import get_setting
-        v = get_setting("reading_owner_user_id")
+        from . import settings_store
+        v = settings_store.get_setting("reading_owner_user_id")
         if v and str(v).isdigit():
             return int(v)
     except Exception:
@@ -251,10 +251,10 @@ def _writeback(book_id: int, status, date_read) -> None:
     re-read never overwrites it. Bibliocapsa's per-user read_log keeps the full
     history; Calibre's single column stays the original/first date."""
     try:
-        from .routers.settings import get_setting
+        from . import settings_store
         from . import calibre_overlay as overlay
-        col_read = get_setting("reading_col_read")
-        col_date = get_setting("reading_col_date")
+        col_read = settings_store.get_setting("reading_col_read")
+        col_date = settings_store.get_setting("reading_col_date")
         edits: dict = {}
         if col_read:
             edits[f"custom:{col_read}"] = (status == "read")

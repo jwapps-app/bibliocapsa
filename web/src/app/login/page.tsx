@@ -22,8 +22,7 @@ function LoginInner() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/status")
-      .then((r) => r.json())
+    api.authStatus()
       .then((d) => setSetupRequired(!!d.setup_required))
       .catch(() => setSetupRequired(false));
   }, []);

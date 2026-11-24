@@ -15,14 +15,14 @@ The contract -- what a client that keeps syncing converges to:
 """
 
 from fastapi import APIRouter, Query, Request, HTTPException
+from .. import schemas as S
 from typing import Optional
 from datetime import datetime, timezone
 from ..database import get_conn
 from ..schemas import SyncResponse
-from ..queries import details_for_rows, fetch_ownership_map
+from ..book_cards import details_for_rows, fetch_ownership_map, calibre_epoch as _cal_epoch
 from .. import access, changes
 from .. import calibre_overlay as overlay
-from .books import _cal_epoch
 import logging
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/ids", summary="All visible Calibre book ids (deletion reconcile)")
+@router.get("/ids", response_model=S.SyncIds, response_model_exclude_unset=True, summary="All visible Calibre book ids (deletion reconcile)")
 def sync_ids(request: Request):
     """Every Calibre id the caller can see.
 

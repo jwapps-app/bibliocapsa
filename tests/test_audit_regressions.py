@@ -21,8 +21,26 @@ def _operations():
     return out
 
 
+def _endpoints(routes, acc=None):
+    """(path, handler name) for every route, including the ones kept out of the
+    OpenAPI schema (OPDS, KOSync, WebDAV)."""
+    acc = [] if acc is None else acc
+    for r in routes:
+        if getattr(r, "endpoint", None) is not None and getattr(r, "methods", None):
+            acc.append((getattr(r, "path", ""), r.endpoint.__name__))
+        inner = getattr(r, "original_router", None)
+        if inner is not None:
+            _endpoints(inner.routes, acc)
+    return acc
+
+
 def test_no_route_is_bound_to_a_private_helper():
     bad = {k: v for k, v in _operations().items() if v.startswith("_")}
+    assert not bad, f"routes bound to private helpers: {bad}"
+    from app.main import app
+    every = _endpoints(app.routes)
+    assert len(every) > 100, "route walk found too little: the router structure changed"
+    bad = [e for e in every if e[1].startswith("_")]
     assert not bad, f"routes bound to private helpers: {bad}"
 
 
@@ -47,8 +65,10 @@ def test_format_filter_is_validated(client):
 
 
 def test_sort_dir_is_never_interpolated():
-    src = open(os.path.join(os.path.dirname(__file__), "..", "app", "routers", "books.py")).read()
-    assert "{sort_dir" not in src, "sort_dir must only be used as a key into _SQL_DIR"
+    for name in (("routers", "books.py"), ("book_list.py",)):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "app", *name)).read()
+        assert "{sort_dir" not in src and "ORDER BY {" not in src, \
+            "the sort direction is a boolean for book_list.ordered(); it never reaches SQL"
 
 
 # ── A01: the auth gate decides on the ROUTED path, not the Host-derived URL ──

@@ -95,7 +95,7 @@ export function LendingView() {
                   {loan.borrower_name}
                 </div>
                 <div className="flex items-center gap-3 mt-0.5" style={{ fontFamily: "var(--mono)", fontSize: "0.62rem", color: "var(--parchment-dim)", opacity: 0.7 }}>
-                  <span>Lent {fmtDate(loan.loan_date)}</span>
+                  <span>Lent {fmtDate(loan.loan_date ?? undefined)}</span>
                   {loan.due_date && <span style={{ color: loan.is_overdue ? "#e08080" : undefined }}>Due {fmtDate(loan.due_date)}</span>}
                   {loan.returned_date && <span style={{ color: "var(--gold-light)" }}>Returned {fmtDate(loan.returned_date)}</span>}
                   {loan.is_overdue && <span style={{ color: "#e08080", fontWeight: 700 }}>OVERDUE</span>}

@@ -29,7 +29,7 @@ def test_enrichment_refuses_lookalikes():
 
 # ── A22: one total order, keyless rows last, no repeats ──────────────────────
 def test_ordering_is_total_and_blank_keys_come_last_both_ways():
-    from app.routers.books import _ordered
+    from app.book_list import ordered as _ordered
     light = [("calibre", 1, "2024-01-01", "b"), ("native", 1, "2024-01-01", "a"), ("calibre", 2, None, "z"),
              ("calibre", 3, "2025-05-05", "c"), ("native", 2, None, "y")]
     for rev in (False, True):
@@ -40,7 +40,7 @@ def test_ordering_is_total_and_blank_keys_come_last_both_ways():
     assert _ordered(list(reversed(light)), True) == _ordered(light, True)            # input order is irrelevant
 
 def test_sort_keys_are_store_independent():
-    from app.routers.books import _sort_key, _text_key
+    from app.book_list import sort_key as _sort_key, text_key as _text_key
     assert _text_key("Émile") == _text_key("emile")
     assert _sort_key("pubdate", "0101-01-01 00:00:00+00:00") is None                  # Calibre's "undefined"
     assert _sort_key("date_read", "") is None and _sort_key("date_read", "2024-02-03T10:00") == "2024-02-03"
@@ -54,7 +54,7 @@ def test_unknown_merged_sort_is_title_not_an_accident(client):
 # ── A18: explicit unread/reading beats a stale Calibre "read" ────────────────
 @pytest.fixture
 def read_state(monkeypatch):
-    import app.calibre_read as cr, app.calibre_overlay as ov, app.routers.settings as st
+    import app.calibre_read as cr, app.calibre_overlay as ov, app.settings_store as st
     state = {"own": {}, "edits": {}}
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: {"reading_col_read": "read", "reading_col_date": "dr"}.get(k, d))
     monkeypatch.setattr(cr, "statuses", lambda ids=None: {b: s for b, s in state["own"].items() if ids is None or b in ids})
@@ -165,11 +165,11 @@ def test_native_delete_and_undo_share_one_cleanup_list():
 
 # ── A34: one cover URL, versioned by a persisted revision ────────────────────
 def test_every_serializer_uses_the_canonical_native_cover_url():
-    from app.queries import native_cover_url
-    assert native_cover_url("http://h", {"id": 5, "cover_rev": 3}) == "http://h/api/native/books/5/cover?v=3"
-    import app.routers.shelves as sh, app.routers.books as bk
-    assert 'cover_url=nb.get("cover_url")' not in inspect.getsource(sh)      # the raw manual:/provider value
-    assert "native_cover_url(" in inspect.getsource(bk._native_to_summary)
+    from app import book_cards
+    assert book_cards.native_cover_url("http://h", {"id": 5, "cover_rev": 3}) == "http://h/api/native/books/5/cover?v=3"
+    assert 'cover_url=nb.get("cover_url")' not in inspect.getsource(book_cards)   # the raw manual:/provider value
+    assert "native_cover_url(" in inspect.getsource(book_cards.native_summary)
+    assert "native_cover_url(" in inspect.getsource(book_cards.shelf_books)
 
 def test_generated_cover_revalidates(client, monkeypatch):
     import app.routers.native_books as nb

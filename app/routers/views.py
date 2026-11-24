@@ -14,6 +14,7 @@ import json
 from typing import Optional, Any
 
 from fastapi import APIRouter, Request, HTTPException
+from .. import schemas as S
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -22,12 +23,7 @@ MAX_VIEWS_PER_USER = 50
 MAX_NAME_LEN = 60
 
 
-def _user(request: Request) -> dict:
-    from .. import auth
-    u = auth.authenticate_request(request)
-    if not u:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return u
+from ..deps import current_user as _user  # noqa: E402
 
 
 from ..pg_database import get_pg as _pg
@@ -99,7 +95,7 @@ def _attach_filter_ids(rows: list) -> list:
     return rows
 
 
-@router.get("", summary="The current user's saved views")
+@router.get("", response_model=list[S.SavedView], response_model_exclude_unset=True, summary="The current user's saved views")
 def list_views(request: Request):
     u = _user(request)
     conn = _pg()

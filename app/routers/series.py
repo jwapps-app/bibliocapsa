@@ -4,8 +4,9 @@ from fastapi import APIRouter, Query, HTTPException, Request
 from typing import Optional
 from pydantic import BaseModel
 from ..database import get_conn
+from ..book_cards import calibre_cover_url
 from ..schemas import SeriesDetail
-from ..queries import summaries_for_rows
+from ..book_cards import summaries_for_rows
 from .. import ttlcache
 from .. import access
 
@@ -111,7 +112,7 @@ def _list_series(allowed, search, page_size, offset, base_url):
                 book_count=r["book_count"],
                 first_book_id=first_id,
                 first_book_has_cover=has_cover,
-                first_book_cover_url=f"{base_url}/api/covers/{first_id}" if first_id and has_cover else None,
+                first_book_cover_url=calibre_cover_url(base_url, first_id) if first_id and has_cover else None,
             ))
         return result
 

@@ -7,6 +7,7 @@ Sync to Calibre (POST /sync below). Admin only — these affect the shared libra
 """
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Query
+from .. import schemas as S
 from pydantic import BaseModel
 from typing import Optional
 import os
@@ -65,7 +66,7 @@ _MISSING_WHERE = {
 }
 
 
-@router.get("/missing", summary="Digital books missing a metadata field (admin)")
+@router.get("/missing", response_model=S.MissingBooks, response_model_exclude_unset=True, summary="Digital books missing a metadata field (admin)")
 def missing_books(request: Request, field: str = "description",
                   page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200)):
     _require_admin(request)
@@ -90,7 +91,7 @@ class ReadStatus(BaseModel):
     date_read: Optional[str] = None  # 'YYYY-MM-DD'
 
 
-@router.get("/read-status/{book_id}", summary="Get a Calibre book's read/unread status")
+@router.get("/read-status/{book_id}", response_model=S.ReadStatusOut, response_model_exclude_unset=True, summary="Get a Calibre book's read/unread status")
 def get_read_status(book_id: int, request: Request):
     from .. import calibre_read, access
     from ..database import get_conn
@@ -143,8 +144,9 @@ def lookup(request: Request, title: str, author: Optional[str] = None):
     # to a library book remains admin-only (PUT /books/{id}).
     from .. import metadata, ratelimit
     ratelimit.check(ratelimit.client_key(request, "lookup"), limit=20, window=60)
-    from .settings import get_setting, HARDCOVER_TOKEN_KEY
-    token = get_setting(HARDCOVER_TOKEN_KEY)
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
+    token = settings_store.get_setting(HARDCOVER_TOKEN_KEY)
     return metadata.search_candidates(title, author, token)
 
 
@@ -152,8 +154,9 @@ def lookup(request: Request, title: str, author: Optional[str] = None):
 def start_enrich(request: Request, force: bool = False):
     _require_admin(request)
     from .. import calibre_enrich
-    from .settings import get_setting, HARDCOVER_TOKEN_KEY
-    token = get_setting(HARDCOVER_TOKEN_KEY)
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
+    token = settings_store.get_setting(HARDCOVER_TOKEN_KEY)
     if not calibre_enrich.start(token, force):
         raise HTTPException(status_code=409, detail="Enrichment already running")
     return {"status": "started", "hardcover": bool(token)}
@@ -180,23 +183,23 @@ class ReadingMap(BaseModel):
     date: Optional[str] = None
 
 
-@router.get("/reading-map", summary="Reading→column mapping")
+@router.get("/reading-map", response_model=S.ReadingColumnMap, response_model_exclude_unset=True, summary="Reading→column mapping")
 def get_reading_map(request: Request):
     # Read-only config (which columns hold read/progress/date) — any signed-in
     # user may read it (the sort menu uses it to de-dupe the Date Read option).
-    from .settings import get_setting
-    return {"read": get_setting("reading_col_read"),
-            "progress": get_setting("reading_col_progress"),
-            "date": get_setting("reading_col_date")}
+    from .. import settings_store
+    return {"read": settings_store.get_setting("reading_col_read"),
+            "progress": settings_store.get_setting("reading_col_progress"),
+            "date": settings_store.get_setting("reading_col_date")}
 
 
 @router.put("/reading-map", summary="Save reading→column mapping (admin)")
 def set_reading_map(body: ReadingMap, request: Request):
     _require_admin(request)
-    from .settings import set_setting
-    set_setting("reading_col_read", body.read or None)
-    set_setting("reading_col_progress", body.progress or None)
-    set_setting("reading_col_date", body.date or None)
+    from .. import settings_store
+    settings_store.set_setting("reading_col_read", body.read or None)
+    settings_store.set_setting("reading_col_progress", body.progress or None)
+    settings_store.set_setting("reading_col_date", body.date or None)
     return {"ok": True}
 
 
@@ -208,13 +211,13 @@ def _queue_reading_updates(username, user_id) -> dict:
     Returns {queued, books_with_progress}; a graceful no-op when no reading
     columns are mapped or there's no progress."""
     from .. import calibre_custom, calibre_read, read_history
-    from .settings import get_setting
+    from .. import settings_store
     from ..database import get_conn
     from datetime import datetime
 
-    col_read = get_setting("reading_col_read")
-    col_prog = get_setting("reading_col_progress")
-    col_date = get_setting("reading_col_date")
+    col_read = settings_store.get_setting("reading_col_read")
+    col_prog = settings_store.get_setting("reading_col_progress")
+    col_date = settings_store.get_setting("reading_col_date")
     if not (col_read or col_prog or col_date) or not username:
         return {"queued": 0, "books_with_progress": 0}
 
@@ -286,15 +289,15 @@ def _queue_reading_updates(username, user_id) -> dict:
 def reading_sync(request: Request):
     _require_admin(request)
     from .. import auth
-    from .settings import get_setting
-    if not (get_setting("reading_col_read") or get_setting("reading_col_progress")
-            or get_setting("reading_col_date")):
+    from .. import settings_store
+    if not (settings_store.get_setting("reading_col_read") or settings_store.get_setting("reading_col_progress")
+            or settings_store.get_setting("reading_col_date")):
         raise HTTPException(status_code=400, detail="Configure reading columns first")
     u = auth.authenticate_request(request) or {}
     return _queue_reading_updates(u.get("username"), u.get("id"))
 
 
-@router.get("/custom-columns", summary="Calibre custom-column definitions")
+@router.get("/custom-columns", response_model=list[S.CustomColumnDef], response_model_exclude_unset=True, summary="Calibre custom-column definitions")
 def custom_columns():
     from ..database import get_conn
     from .. import calibre_custom
@@ -302,7 +305,7 @@ def custom_columns():
         return calibre_custom.list_columns(conn)
 
 
-@router.get("/pending", summary="Pending Calibre edits + uploads (admin)")
+@router.get("/pending", response_model=S.PendingChanges, response_model_exclude_unset=True, summary="Pending Calibre edits + uploads (admin)")
 def get_pending(request: Request):
     _require_admin(request)
     items = overlay.pending()
@@ -315,7 +318,7 @@ def get_pending(request: Request):
     }
 
 
-@router.get("/pending/count", summary="Pending edit + upload count (admin)")
+@router.get("/pending/count", response_model=S.Count, response_model_exclude_unset=True, summary="Pending edit + upload count (admin)")
 def pending_count(request: Request):
     _require_admin(request)
     return {"count": overlay.pending_count() + overlay.uploads_count()}

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from typing import Optional
 import os
 from ..search_index import FTS_DB
+from ..book_cards import calibre_cover_url
 
 
 router = APIRouter()
@@ -127,7 +128,7 @@ def full_text_search(
                 format=h["format"],
                 excerpt=h["excerpt"],
                 has_cover=has_cover,
-                cover_url=f"{base_url}/api/covers/{book['id']}" if has_cover else None,
+                cover_url=calibre_cover_url(base_url, book['id']) if has_cover else None,
             ))
 
     return SearchResponse(query=q, total=total, results=results)

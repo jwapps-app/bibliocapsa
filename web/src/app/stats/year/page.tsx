@@ -1,33 +1,20 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, type YearReview, type YearReviewBook } from "@/lib/api";
 import { ArrowLeft, Loader2, BookOpen, BookMarked, Sparkles, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
-type Book = {
-  book_id: number; book_source: string; title: string;
-  author: string | null; author_id: number | null; author_ids: number[];
-  has_cover: boolean; date_read: string | null;
-};
-type Review = {
-  year: number; total_books: number; by_month: number[];
-  by_format: { digital: number; physical: number };
-  top_authors: { name: string; count: number; id: number | null }[];
-  top_genres: { name: string; count: number; id: number | null }[];
-  books: Book[];
-};
-
-const coverFor = (b: Book) =>
+const coverFor = (b: YearReviewBook) =>
   b.book_source === "native" ? `/api/native/books/${b.book_id}/cover` : `/api/covers/${b.book_id}`;
-const hrefFor = (b: Book) =>
+const hrefFor = (b: YearReviewBook) =>
   b.book_source === "native" ? `/books/${b.book_id}?source=native` : `/books/${b.book_id}`;
 
 export default function YearReviewPage() {
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(thisYear);
-  const [data, setData] = useState<Review | null>(null);
+  const [data, setData] = useState<YearReview | null>(null);
   const [loading, setLoading] = useState(true);
   const [openAuthor, setOpenAuthor] = useState<string | null>(null);
 
@@ -169,7 +156,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function BookRow({ b }: { b: Book }) {
+function BookRow({ b }: { b: YearReviewBook }) {
   return (
     <div className="flex items-center gap-3 p-2.5 rounded-sm border" style={{ background: "var(--ink-soft)", borderColor: "var(--ink-muted)" }}>
       <a href={hrefFor(b)} className="shrink-0">

@@ -1,14 +1,20 @@
 """Health check endpoint."""
 
 from fastapi import APIRouter, Request
+from .. import schemas as S
 from fastapi.responses import JSONResponse
+import logging
+
 from ..database import get_conn
+from ..pg_database import pg
 from ..schemas import HealthResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-@router.get("/counts", summary="Sidebar nav counts (books, series, authors, genres, lending, wishlist)")
+@router.get("/counts", response_model=S.NavCounts, response_model_exclude_unset=True, summary="Sidebar nav counts (books, series, authors, genres, lending, wishlist)")
 def nav_counts(request: Request):
     from .. import access, ttlcache, auth
     allowed = access.restriction_for_request(request)  # None = unrestricted/admin
@@ -36,26 +42,24 @@ def _nav_counts(allowed, u):
                 out["series"] = cal.execute(f"SELECT COUNT(DISTINCT bsl.series) FROM books_series_link bsl JOIN books b ON b.id=bsl.book WHERE {pred}", pp).fetchone()[0]
                 out["authors"] = cal.execute(f"SELECT COUNT(DISTINCT bal.author) FROM books_authors_link bal JOIN books b ON b.id=bal.book WHERE {pred}", pp).fetchone()[0]
                 out["genres"] = cal.execute(f"SELECT COUNT(DISTINCT btl.tag) FROM books_tags_link btl JOIN books b ON b.id=btl.book WHERE {pred}", pp).fetchone()[0]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("sidebar counts: Calibre unavailable: %s", e)
     try:
-        from ..pg_database import get_pg
-        pg = get_pg()
-        cur = pg.cursor()
-        # Native physical books count toward the library total, scoped by the
-        # caller's genre restriction (same predicate the native list uses).
-        nat_pred, nat_params = access.native_predicate(allowed)
-        where = "(format != 'digital' OR format IS NULL)" + (f" AND {nat_pred}" if nat_pred else "")
-        cur.execute(f"SELECT COUNT(*) AS c FROM native_books WHERE {where}", nat_params)
-        out["books"] += cur.fetchone()["c"]
-        cur.execute("SELECT COUNT(*) AS c FROM lending WHERE returned_date IS NULL")
-        out["lending"] = cur.fetchone()["c"]
-        if u:
-            cur.execute("SELECT COUNT(*) AS c FROM wishlist WHERE user_id=%s", (u["id"],))
-            out["wishlist"] = cur.fetchone()["c"]
-        pg.close()
-    except Exception:
-        pass
+        with pg() as cur:
+            # Native physical books count toward the library total, scoped by the
+            # caller's genre restriction (same predicate the native list uses).
+            nat_pred, nat_params = access.native_predicate(allowed)
+            where = "(format != 'digital' OR format IS NULL)" + (f" AND {nat_pred}" if nat_pred else "")
+            cur.execute(f"SELECT COUNT(*) AS c FROM native_books WHERE {where}", nat_params)
+            out["books"] += cur.fetchone()["c"]
+            cur.execute("SELECT COUNT(*) AS c FROM lending WHERE returned_date IS NULL")
+            out["lending"] = cur.fetchone()["c"]
+            if u:
+                cur.execute("SELECT COUNT(*) AS c FROM wishlist WHERE user_id=%s", (u["id"],))
+                out["wishlist"] = cur.fetchone()["c"]
+    except Exception as e:
+        # The sidebar renders with zeros rather than failing every page.
+        logger.warning("sidebar counts: PostgreSQL unavailable: %s", e)
     return out
 
 
@@ -80,12 +84,8 @@ def health(request: Request):
         # status="error" when Calibre was unreadable and never looked at
         # Postgres at all, so the Docker healthcheck and any monitor saw a
         # healthy container that could not serve a single library request.
-        from ..pg_database import get_pg
-        pg = get_pg()
-        try:
-            pg.cursor().execute("SELECT 1")
-        finally:
-            pg.close()
+        with pg() as cur:
+            cur.execute("SELECT 1")
         with get_conn() as conn:
             if user is None:
                 conn.execute("SELECT 1").fetchone()
@@ -118,16 +118,11 @@ def _library_counts(allowed) -> tuple:
             calibre_count = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
     native_count = 0
     try:
-        from ..pg_database import get_pg
         nat_pred, nat_params = access.native_predicate(allowed)
         where = "(format != 'digital' OR format IS NULL)" + (f" AND {nat_pred}" if nat_pred else "")
-        pg = get_pg()
-        try:
-            cur = pg.cursor()
+        with pg() as cur:
             cur.execute(f"SELECT COUNT(*) AS c FROM native_books WHERE {where}", nat_params)
             native_count = cur.fetchone()["c"]
-        finally:
-            pg.close()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("library counts: native books unavailable: %s", e)
     return calibre_count, native_count

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { api } from "@/lib/api";
+import { api, orDefault, type SettingsView } from "@/lib/api";
 import { RefreshCw, Loader2, Trash2, ArrowLeft, CheckCircle, AlertTriangle, Upload, BookPlus } from "lucide-react";
 
 const FIELD_LABELS: Record<string, string> = {
@@ -21,7 +21,7 @@ export default function SyncPage() {
   // fall back to the cautious wording.
   const [viaServer, setViaServer] = useState(false);
   useEffect(() => {
-    fetch("/api/settings").then(r => (r.ok ? r.json() : null))
+    orDefault<SettingsView | null>(api.settings(), null)
       .then(d => setViaServer(!!(d && d.calibre_server_url))).catch(() => {});
   }, []);
   const [syncing, setSyncing] = useState(false);

@@ -51,7 +51,7 @@ def server_config(strict: bool = False) -> tuple[Optional[str], Optional[str], O
     "no server" silently redirected a server-targeted write to the library
     folder -- possibly while Calibre had that library open."""
     try:
-        from .routers import settings as _settings
+        from . import settings_store as _settings
         if strict and not _settings.settings_readable(SETTING_SERVER_URL):
             raise TargetUnknown("settings store unavailable")
         get_setting = _settings.get_setting
@@ -467,8 +467,8 @@ def auto_sync_enabled() -> bool:
     clearing the URL disables auto-sync immediately, with no window where the
     flag is still on but the safe write path is gone."""
     try:
-        from .routers.settings import get_setting
-        if not (get_setting(SETTING_AUTO_SYNC) or "").strip().lower() in ("1", "true", "yes"):
+        from . import settings_store
+        if not (settings_store.get_setting(SETTING_AUTO_SYNC) or "").strip().lower() in ("1", "true", "yes"):
             return False
         url, _, _ = server_config()
         return bool(url)

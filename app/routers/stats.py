@@ -3,9 +3,11 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, HTTPException
+from .. import schemas as S
 from pydantic import BaseModel
 
 from .. import koreader_stats as ks
+from ..book_cards import calibre_cover_url
 
 router = APIRouter()
 
@@ -19,20 +21,16 @@ _NON_GENRE = {
 }
 
 
+from ..deps import current_user as _user  # noqa: E402
+
+
 def _username(request: Request) -> str:
-    from .. import auth
-    u = auth.authenticate_request(request)
-    if not u or not u.get("username"):
+    u = _user(request)
+    if not u.get("username"):
         raise HTTPException(status_code=401, detail="Not authenticated")
     return u["username"]
 
 
-def _user(request: Request) -> dict:
-    from .. import auth
-    u = auth.authenticate_request(request)
-    if not u:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return u
 
 
 def _finished_in_year(user: dict, year: int) -> list[dict]:
@@ -61,9 +59,9 @@ def _finished_in_year(user: dict, year: int) -> list[dict]:
     from .. import calibre_read
     is_owner = user_id == calibre_read.library_owner_id()
     try:
-        from .settings import get_setting
+        from .. import settings_store
         from ..database import get_conn
-        col_date = get_setting("reading_col_date") if is_owner else None
+        col_date = settings_store.get_setting("reading_col_date") if is_owner else None
         if col_date:
             with get_conn() as cal:
                 dc = cal.execute("SELECT id FROM custom_columns WHERE label = ?", (col_date,)).fetchone()
@@ -79,7 +77,7 @@ def _finished_in_year(user: dict, year: int) -> list[dict]:
                             col_dates[r["book"]] = d
     except Exception:
         pass
-    from .settings import _pg
+    from ..pg_database import get_pg as _pg
     conn = _pg()
     try:
         cur = conn.cursor()
@@ -131,7 +129,7 @@ class GoalBody(BaseModel):
 def _goal_state(user: dict, year: int) -> dict:
     """The user's target (if any) + how many books they've finished that year
     (from read_log, which logs each dated finish incl. re-reads)."""
-    from .settings import _pg
+    from ..pg_database import get_pg as _pg
     conn = _pg()
     try:
         cur = conn.cursor()
@@ -144,7 +142,7 @@ def _goal_state(user: dict, year: int) -> dict:
     return {"year": year, "target": target, "count": count}
 
 
-@router.get("/goal", summary="Reading goal + progress for a year (defaults to this year)")
+@router.get("/goal", response_model=S.ReadingGoal, response_model_exclude_unset=True, summary="Reading goal + progress for a year (defaults to this year)")
 def get_goal(request: Request, year: int = 0):
     u = _user(request)
     if not year:
@@ -152,12 +150,12 @@ def get_goal(request: Request, year: int = 0):
     return _goal_state(u, year)
 
 
-@router.put("/goal", summary="Set the reading goal for a year (target 0 clears it)")
+@router.put("/goal", response_model=S.ReadingGoal, response_model_exclude_unset=True, summary="Set the reading goal for a year (target 0 clears it)")
 def set_goal(body: GoalBody, request: Request):
     u = _user(request)
     if body.target < 0 or body.target > 100000 or body.year < 2000 or body.year > 3000:
         raise HTTPException(status_code=400, detail="Invalid goal")
-    from .settings import _pg
+    from ..pg_database import get_pg as _pg
     conn = _pg()
     try:
         cur = conn.cursor()
@@ -175,13 +173,13 @@ def set_goal(body: GoalBody, request: Request):
     return _goal_state(u, body.year)
 
 
-@router.get("/year", summary="Year-in-review summary for the current user")
+@router.get("/year", response_model=S.YearReview, response_model_exclude_unset=True, summary="Year-in-review summary for the current user")
 def year_review(request: Request, year: int = 0):
     u = _user(request)
     if not year:
         year = datetime.now(timezone.utc).year
     from collections import Counter
-    from .settings import _pg
+    from ..pg_database import get_pg as _pg
     from ..database import get_conn
 
     rows = _finished_in_year(u, year)
@@ -291,7 +289,7 @@ def stats_summary(request: Request, days: int = 0):
     # Map each KOReader book to a Calibre book (md5 → document_map, else title) for
     # covers/links. Best-effort; KOReader-only books still show with their title.
     from ..database import get_conn
-    from .settings import _pg
+    from ..pg_database import get_pg as _pg
     base = str(request.base_url).rstrip("/")
     books = data["books"]
 
@@ -336,7 +334,7 @@ def stats_summary(request: Request, days: int = 0):
                 "seconds": b["secs"] or 0, "pages_read": b["pages_read"] or 0,
                 "pages": b["pages"] or 0, "last_open": b["last_open"] or 0,
                 "calibre_book_id": cal_id,
-                "cover_url": f"{base}/api/covers/{cal_id}" if (cal_id and has_cover) else None,
+                "cover_url": calibre_cover_url(base, cal_id) if (cal_id and has_cover) else None,
             })
 
     return {

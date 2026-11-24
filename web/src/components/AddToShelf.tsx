@@ -1,20 +1,20 @@
 "use client";
 import { useState, useEffect } from "react";
 import { BookMarked, Check } from "lucide-react";
+import { api, orDefault, type Shelf } from "@/lib/api";
 
 interface Props { bookId: number; bookSource?: string; }
 
 export function AddToShelf({ bookId, bookSource = "calibre" }: Props) {
-  const [shelves, setShelves] = useState<any[]>([]);
+  const [shelves, setShelves] = useState<Shelf[]>([]);
   const [open, setOpen] = useState(false);
   const [added, setAdded] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
-      fetch("/api/shelves")
-        .then(r => r.json())
-        .then(data => setShelves(data.filter((s: any) => !s.is_smart)))
+      api.shelves()
+        .then(data => setShelves(data.filter(s => !s.is_smart)))
         .catch(() => {});
     }
   }, [open]);
@@ -22,11 +22,8 @@ export function AddToShelf({ bookId, bookSource = "calibre" }: Props) {
   const addToShelf = async (shelfId: number) => {
     setLoading(true);
     try {
-      await fetch(`/api/shelves/${shelfId}/books`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ book_id: bookId, book_source: bookSource }),
-      });
+      // The answer is ignored: the shelf is ticked either way.
+      await orDefault(api.addToShelf(shelfId, bookId, bookSource), undefined);
       setAdded(prev => new Set([...prev, shelfId]));
     } finally { setLoading(false); }
   };

@@ -24,7 +24,7 @@ def test_editing_isbn_keeps_the_other_identifiers():
 
 # ── A05a: an unreadable settings store must not become "write to the folder" ─
 def test_unreadable_settings_refuse_to_pick_a_write_target(monkeypatch):
-    import app.calibre_sync as cs, app.routers.settings as st
+    import app.calibre_sync as cs, app.settings_store as st
     monkeypatch.setattr(st, "settings_readable", lambda key: False)
     with pytest.raises(cs.TargetUnknown):
         cs._target_args("/calibre")
@@ -34,7 +34,7 @@ def test_unreadable_settings_refuse_to_pick_a_write_target(monkeypatch):
     assert ok is False and not ran and "nothing was written" in out
 
 def test_readable_settings_with_no_server_still_use_the_folder(monkeypatch):
-    import app.calibre_sync as cs, app.routers.settings as st
+    import app.calibre_sync as cs, app.settings_store as st
     monkeypatch.setattr(st, "settings_readable", lambda key: True)
     monkeypatch.setattr(st, "get_setting", lambda key: None)
     assert cs._target_args("/calibre") == ["--with-library", "/calibre"]
@@ -93,13 +93,10 @@ def test_rereads_count_and_a_double_recorded_finish_counts_once(monkeypatch):
     rows = [{"book_id": 5, "book_source": "calibre", "date_read": "2026-02-01"},
             {"book_id": 5, "book_source": "calibre", "date_read": "2026-09-01"},   # the reread
             {"book_id": 8, "book_source": "native",  "date_read": "2026-03-03"}]
-    class PG:
-        def cursor(self): return self
-        def execute(self, *a): pass
+    import tests.conftest as cf, app.settings_store as settings
+    class PG(cf.FakePG):
         def fetchall(self): return rows
-        def close(self): pass
-    import app.routers.settings as settings
-    monkeypatch.setattr(settings, "_pg", lambda: PG())
+    monkeypatch.setitem(cf.PG_BACKEND, "get", lambda: PG())
     monkeypatch.setattr(settings, "get_setting", lambda k: None)   # no Calibre date column mapped
     ev = st._finished_in_year({"id": 1, "role": "admin"}, 2026)
     assert len(ev) == 3, ev

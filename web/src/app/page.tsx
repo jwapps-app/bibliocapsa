@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { api, publicUrl } from "@/lib/api";
+import { api, publicUrl, type Shelf, type ShelfBook } from "@/lib/api";
 import { Sidebar } from "@/components/Sidebar";
 import { SearchBar, FullTextSearchBar } from "@/components/SearchBar";
 import { InfiniteBooks } from "@/components/InfiniteBooks";
@@ -369,27 +369,13 @@ function Placeholder({ title, subtitle }: { title: string; subtitle: string }) {
 }
 
 async function ShelfView({ shelfId, cols }: { shelfId: number; cols: number }) {
-  const BASE = typeof window === "undefined"
-    ? (process.env.API_URL ?? "http://bibliocapsa:8000")
-    : "";
-
-  let shelf: any = null;
-  let books: any[] = [];
-
-  // Forward the session cookie so the auth-gated API authenticates this SSR fetch.
-  const { cookies } = await import("next/headers");
-  const session = (await cookies()).get("bibliocapsa_session");
-  const headers: Record<string, string> = session
-    ? { Cookie: `bibliocapsa_session=${session.value}` } : {};
+  let shelf: Shelf | undefined;
+  let books: ShelfBook[] = [];
 
   try {
-    const [shelfRes, booksRes] = await Promise.all([
-      fetch(`${BASE}/api/shelves`, { headers, cache: "no-store" }),
-      fetch(`${BASE}/api/shelves/${shelfId}/books`, { headers, cache: "no-store" }),
-    ]);
-    const allShelves = await shelfRes.json();
-    shelf = allShelves.find((s: any) => s.id === shelfId);
-    books = await booksRes.json();
+    const [allShelves, shelfBooks] = await Promise.all([api.shelves(), api.shelfBooks(shelfId)]);
+    shelf = allShelves.find(s => s.id === shelfId);
+    books = shelfBooks;
   } catch {}
 
   if (!shelf) return <Placeholder title="Shelf not found" subtitle="" />;

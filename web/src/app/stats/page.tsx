@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { api, publicUrl } from "@/lib/api";
+import { api, publicUrl, type ReadingGoal as Goal } from "@/lib/api";
 import { ArrowLeft, Loader2, Clock, BookOpen, CalendarDays, Layers, Target, Sparkles } from "lucide-react";
 import { fmtH, localToday } from "@/lib/format";
 
@@ -127,7 +127,7 @@ export default function StatsPage() {
 }
 
 function ReadingGoal() {
-  const [goal, setGoalState] = useState<{ year: number; target: number | null; count: number } | null>(null);
+  const [goal, setGoalState] = useState<Goal | null>(null);
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState("");
 

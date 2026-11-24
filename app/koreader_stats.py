@@ -38,10 +38,10 @@ SETTING_MIN_BOOK = "stats_min_book_secs"
 def _thresholds() -> tuple[int, int]:
     """(min_session_secs, min_book_secs) from settings; 0 = off."""
     try:
-        from .routers.settings import get_setting
+        from . import settings_store
         def _n(key):
             try:
-                return max(0, int(get_setting(key) or 0))
+                return max(0, int(settings_store.get_setting(key) or 0))
             except (TypeError, ValueError):
                 return 0
         return _n(SETTING_MIN_SESSION), _n(SETTING_MIN_BOOK)

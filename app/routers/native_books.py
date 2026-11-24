@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime, timezone
+from ..schemas import NativeReadingStatus
 import os
 import time
 import threading
@@ -59,7 +60,7 @@ class NativeBookUpdate(BaseModel):
     format: Optional[str] = None
     location: Optional[str] = None
     rating: Optional[int] = None
-    reading_status: Optional[str] = None
+    reading_status: Optional[NativeReadingStatus] = None
     date_read: Optional[str] = None
     owner_id: Optional[int] = None
 
@@ -160,8 +161,8 @@ def create_native_book(book: NativeBookCreate, request: Request):
         conn.close()
         # Auto-fetch cover & metadata for the new book (background), unless disabled.
         try:
-            from ..routers.settings import auto_enrich_enabled
-            if not row.get("cover_url") and auto_enrich_enabled():
+            from .. import settings_store
+            if not row.get("cover_url") and settings_store.auto_enrich_enabled():
                 _enrich_book_async(row["id"])
         except Exception:
             pass
@@ -485,7 +486,8 @@ def enrich_status(request: Request):
 def start_enrich_job(force: bool = False) -> bool:
     """Kick off the background bulk enrichment. Returns False if one's running.
     Callable from endpoints AND from auto-triggers (import / manual add)."""
-    from ..routers.settings import get_setting, HARDCOVER_TOKEN_KEY
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
     with _enrich_lock:
         if _enrich_job["running"]:
             return False
@@ -494,7 +496,7 @@ def start_enrich_job(force: bool = False) -> bool:
             succeeded=0, no_match=0, errors=0, current=None,
             started_at=datetime.now(timezone.utc).isoformat(), finished_at=None,
         )
-    token = get_setting(HARDCOVER_TOKEN_KEY)
+    token = settings_store.get_setting(HARDCOVER_TOKEN_KEY)
     threading.Thread(target=_run_bulk_enrich, args=(force, token), daemon=True).start()
     return True
 
@@ -520,11 +522,12 @@ def _enrich_book_async(book_id: int) -> None:
 
 
 def _enrich_loop() -> None:
-    from ..routers.settings import get_setting, HARDCOVER_TOKEN_KEY
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
     while True:
         book_id = _enrich_q.get()
         try:
-            token = get_setting(HARDCOVER_TOKEN_KEY)
+            token = settings_store.get_setting(HARDCOVER_TOKEN_KEY)
             conn = _pg()
             try:
                 cur = conn.cursor()
@@ -545,10 +548,11 @@ def _enrich_loop() -> None:
 @router.post("/enrich", summary="Start bulk metadata enrichment (background)")
 def start_bulk_enrich(request: Request, force: bool = Query(False, description="Re-process every book, even those already matched")):
     _require_admin(request)
-    from ..routers.settings import get_setting, HARDCOVER_TOKEN_KEY
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
     if not start_enrich_job(force):
         raise HTTPException(status_code=409, detail="Enrichment already running")
-    return {"status": "started", "hardcover": bool(get_setting(HARDCOVER_TOKEN_KEY))}
+    return {"status": "started", "hardcover": bool(settings_store.get_setting(HARDCOVER_TOKEN_KEY))}
 
 
 @router.post("/enrich/cancel", summary="Cancel a running enrichment job")
@@ -564,9 +568,10 @@ def cancel_bulk_enrich(request: Request):
 @router.post("/{book_id}/enrich", response_model=NativeBook, summary="Enrich one book (synchronous)")
 def enrich_one_book(book_id: int, request: Request):
     _require_admin(request)
-    from ..routers.settings import get_setting, HARDCOVER_TOKEN_KEY
+    from .. import settings_store
+    from ..settings_store import HARDCOVER_TOKEN_KEY
 
-    token = get_setting(HARDCOVER_TOKEN_KEY)
+    token = settings_store.get_setting(HARDCOVER_TOKEN_KEY)
     try:
         conn = _pg()
         cur = conn.cursor()

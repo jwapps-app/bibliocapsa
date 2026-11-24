@@ -3,7 +3,7 @@ import { useState, useTransition, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Search, X } from "lucide-react";
 import clsx from "clsx";
-import { publicUrl } from "@/lib/api";
+import { api, publicUrl, type SearchResult } from "@/lib/api";
 
 export function SearchBar({ defaultValue }: { defaultValue?: string }) {
   const router = useRouter();
@@ -54,7 +54,7 @@ const PAGE = 50;
 export function FullTextSearchBar() {
   const sp = useSearchParams();
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<SearchResult[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [searchedQ, setSearchedQ] = useState("");
   const [loading, setLoading] = useState(false);
@@ -63,8 +63,7 @@ export function FullTextSearchBar() {
     if (!q.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=${PAGE}&offset=${offset}`);
-      const data = await res.json();
+      const data = await api.search(q, PAGE, offset);
       setTotal(data.total);
       setSearchedQ(data.query);
       setItems(prev => append ? [...prev, ...data.results] : data.results);
@@ -108,7 +107,7 @@ export function FullTextSearchBar() {
             Showing {items.length.toLocaleString()} of {total.toLocaleString()} matches for "{searchedQ}"
           </div>
           <div className="space-y-3">
-            {items.map((r:any,i:number) => {
+            {items.map((r, i) => {
               const isPdf = (r.format || "").toUpperCase() === "PDF";
               const readHref = `/books/${r.book_id}/read?${isPdf ? "fmt=pdf&" : ""}q=${encodeURIComponent(searchedQ)}`;
               return (

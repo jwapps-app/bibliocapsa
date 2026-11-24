@@ -81,12 +81,7 @@ export default function NewSmartShelfPage() {
     const conditions = buildConditions();
     if (conditions.length === 0) { setErr("Add at least one condition with a value."); setBusy(false); return; }
     try {
-      const res = await fetch("/api/shelves", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), is_smart: true, smart_rules: { type: "query", match, conditions } }),
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Could not create shelf");
-      const shelf = await res.json();
+      const shelf = await api.createShelf({ name: name.trim(), is_smart: true, smart_rules: { type: "query", match, conditions } });
       window.location.href = `/?view=shelf&shelf=${shelf.id}`;
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };

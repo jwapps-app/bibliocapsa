@@ -1,18 +1,15 @@
 """Per-user 'want to read' list — books the user wants but doesn't own yet."""
 
 from fastapi import APIRouter, Request, HTTPException
+from .. import schemas as S
 from pydantic import BaseModel
 from typing import Optional
+from ..schemas import BookSource
 
 router = APIRouter()
 
 
-def _user(request: Request) -> dict:
-    from .. import auth
-    u = auth.authenticate_request(request)
-    if not u:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return u
+from ..deps import current_user as _user  # noqa: E402
 
 
 from ..pg_database import get_pg as _pg
@@ -25,10 +22,10 @@ class WishItem(BaseModel):
     cover_url: Optional[str] = None
     notes: Optional[str] = None
     book_id: Optional[int] = None       # set when bookmarking an owned library book
-    book_source: Optional[str] = None   # 'calibre' | 'native'
+    book_source: Optional[BookSource] = None
 
 
-@router.get("", summary="The current user's want-to-read list")
+@router.get("", response_model=list[S.WishlistItem], response_model_exclude_unset=True, summary="The current user's want-to-read list")
 def list_wishlist(request: Request):
     u = _user(request)
     conn = _pg()
@@ -45,8 +42,8 @@ def list_wishlist(request: Request):
         conn.close()
 
 
-@router.get("/contains", summary="Is an owned book on the user's want-to-read list?")
-def contains(request: Request, book_id: int, book_source: str = "calibre"):
+@router.get("/contains", response_model=S.WishlistContains, response_model_exclude_unset=True, summary="Is an owned book on the user's want-to-read list?")
+def contains(request: Request, book_id: int, book_source: BookSource = "calibre"):
     u = _user(request)
     conn = _pg()
     try:

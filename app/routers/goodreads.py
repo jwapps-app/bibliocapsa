@@ -7,6 +7,7 @@ Books owned in both formats are flagged.
 """
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Form, Request
+from .. import schemas as S
 from pydantic import BaseModel
 from typing import Optional
 import csv
@@ -25,8 +26,8 @@ SKIP_SHELVES = {"read", "currently-reading", "to-read"}
 
 def _saved_physical_shelves() -> set:
     """Lowercased set of shelf names the user marked as 'physically owned'."""
-    from .settings import get_setting
-    raw = get_setting("goodreads_physical_shelves") or ""
+    from .. import settings_store
+    raw = settings_store.get_setting("goodreads_physical_shelves") or ""
     return {s.strip().lower() for s in raw.split(",") if s.strip()}
 
 
@@ -74,67 +75,7 @@ def _parse_gr_date(s: Optional[str]):
 
 from ..pg_database import get_pg as _pg
 from .. import textmatch, changes
-
-
-def _ensure_goodreads_tables(conn):
-    cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS goodreads_books (
-            id                  SERIAL PRIMARY KEY,
-            goodreads_id        TEXT UNIQUE NOT NULL,
-            calibre_book_id     INTEGER,
-            native_book_id      INTEGER,
-            is_dual_format      BOOLEAN DEFAULT FALSE,
-            title               TEXT,
-            author              TEXT,
-            isbn                TEXT,
-            isbn13              TEXT,
-            my_rating           INTEGER,
-            publisher           TEXT,
-            binding             TEXT,
-            pages               INTEGER,
-            year_published      INTEGER,
-            date_read           TEXT,
-            date_added          TEXT,
-            exclusive_shelf     TEXT,
-            bookshelves         TEXT,
-            my_review           TEXT,
-            read_count          INTEGER DEFAULT 0,
-            owned_copies        INTEGER DEFAULT 0,
-            imported_at         TIMESTAMPTZ DEFAULT NOW()
-        );
-
-        CREATE TABLE IF NOT EXISTS goodreads_shelves (
-            id          SERIAL PRIMARY KEY,
-            name        TEXT UNIQUE NOT NULL,
-            shelf_id    INTEGER REFERENCES shelves(id) ON DELETE SET NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS book_ratings (
-            id          SERIAL PRIMARY KEY,
-            book_id     INTEGER NOT NULL,
-            book_source TEXT NOT NULL DEFAULT 'calibre',
-            source      TEXT NOT NULL DEFAULT 'goodreads',
-            rating      INTEGER,
-            review      TEXT,
-            date_read   TEXT,
-            UNIQUE(book_id, book_source, source)
-        );
-
-        -- book_ownership (also-physical tracking) is created by init_postgres
-        -- at startup; no duplicate DDL here.
-
-        -- Provenance, so Undo reverts what the import DID rather than wiping
-        -- whole tables: who imported, and what the Calibre book's ownership row
-        -- looked like before the FIRST import touched it.
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS imported_by        INTEGER;
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS own_touched        BOOLEAN DEFAULT FALSE;
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS own_prev_existed   BOOLEAN;
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS own_prev_physical  BOOLEAN;
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS shelved_on         INTEGER[] DEFAULT '{}';
-        ALTER TABLE goodreads_books ADD COLUMN IF NOT EXISTS native_created     BOOLEAN;
-    """)
-    conn.commit()
+from ..schemas import BookSource
 
 
 def _run_import(csv_content: str, physical_shelves: Optional[set] = None, auto_enrich: bool = True,
@@ -147,7 +88,6 @@ def _run_import(csv_content: str, physical_shelves: Optional[set] = None, auto_e
         from ..database import get_conn
 
         pg = _pg()
-        _ensure_goodreads_tables(pg)
 
         reader = csv.DictReader(io.StringIO(csv_content))
         rows = list(reader)
@@ -472,10 +412,10 @@ def preview_shelves(request: Request, file: UploadFile = File(...)):
                 counts[s] += 1
     shelves = [{"name": k, "count": v} for k, v in counts.most_common()]
     saved = _saved_physical_shelves()
-    from .settings import auto_enrich_enabled
+    from .. import settings_store
     return {"shelves": shelves,
             "saved_physical": [s["name"] for s in shelves if s["name"].lower() in saved],
-            "auto_enrich": auto_enrich_enabled()}
+            "auto_enrich": settings_store.auto_enrich_enabled()}
 
 
 @router.post("/import", summary="Import Goodreads CSV export (admin)")
@@ -496,9 +436,10 @@ def import_goodreads(
         raise HTTPException(status_code=409, detail="Import already running")
     # Remember the user's choices for next time (shelves + the auto-enrich toggle,
     # which is the same master setting surfaced in Settings).
-    from .settings import set_setting, AUTO_ENRICH_KEY
-    set_setting("goodreads_physical_shelves", physical_shelves or None)
-    set_setting(AUTO_ENRICH_KEY, "true" if auto_enrich else "false")
+    from .. import settings_store
+    from ..settings_store import AUTO_ENRICH_KEY
+    settings_store.set_setting("goodreads_physical_shelves", physical_shelves or None)
+    settings_store.set_setting(AUTO_ENRICH_KEY, "true" if auto_enrich else "false")
     phys = {s.strip().lower() for s in physical_shelves.split(",") if s.strip()}
     _import_status = {"status": "running", "progress": 0, "total": 0}
     from .. import auth
@@ -577,7 +518,6 @@ def undo_import(request: Request):
     pg = None
     try:
         pg = _pg()
-        _ensure_goodreads_tables(pg)
         cur = pg.cursor()
 
         # Ownership the import added, unless edited since.
@@ -652,7 +592,7 @@ def undo_import(request: Request):
             pg.close()
 
 
-@router.get("/ownership/{book_id}", summary="Get ownership info for a Calibre book")
+@router.get("/ownership/{book_id}", response_model=S.Ownership, response_model_exclude_unset=True, summary="Get ownership info for a Calibre book")
 def get_ownership(book_id: int, request: Request):
     from .. import access
     from ..database import get_conn
@@ -712,8 +652,8 @@ def set_ownership(book_id: int, body: OwnershipUpdate, request: Request):
         raise HTTPException(status_code=503, detail=str(e))
 
 
-@router.get("/ratings/{book_id}", summary="Get Goodreads rating for a book")
-def get_rating(book_id: int, request: Request, book_source: str = "calibre"):
+@router.get("/ratings/{book_id}", response_model=S.GoodreadsRating, response_model_exclude_unset=True, summary="Get Goodreads rating for a book")
+def get_rating(book_id: int, request: Request, book_source: BookSource = "calibre"):
     from .. import access
     allowed = access.restriction_for_request(request)
     if book_source == "calibre":

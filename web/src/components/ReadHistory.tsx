@@ -1,18 +1,16 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { api } from "@/lib/api";
+import { api, type ReadHistoryEntry } from "@/lib/api";
 import { localToday } from "@/lib/format";
 import { Plus, X } from "lucide-react";
-
-type Entry = { id: number; date_read: string | null; source: string | null; ts: number };
 
 /** Per-user running list of read dates for a book (digital or physical).
  *  Add a date, adjust one (e.g. fix what KOReader missed), or delete it.
  *  Re-fetches whenever `refreshKey` changes (so the Read toggle can refresh it). */
 export function ReadHistory({ source, bookId, refreshKey = 0 }:
   { source: "calibre" | "native"; bookId: number; refreshKey?: number }) {
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useState<ReadHistoryEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 

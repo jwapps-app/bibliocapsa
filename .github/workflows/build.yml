@@ -35,6 +35,21 @@ env:
 jobs:
   backend-checks:
     runs-on: ubuntu-latest
+    # A real PostgreSQL for the tests that execute SQL (tests/pg_fixtures.py):
+    # migrations, the book list, shelves and sync are pinned end to end against
+    # it. The rest of the suite keeps using the fake.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bibliocapsa
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: bibliocapsa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bibliocapsa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,9 +68,13 @@ jobs:
       # import check above cannot see a decorator on the wrong function
       # (v1.22.0 shipped exactly that) -- these can.
       - name: Regression tests
+        env:
+          TEST_DATABASE_URL: postgresql://bibliocapsa:test@localhost:5432/bibliocapsa_test
         run: |
           pip install pytest httpx
-          python -m pytest tests -q
+          # -rs lists skips: a snapshot test skipped for want of a database
+          # would otherwise look like a pass.
+          python -m pytest tests -q -rs
 
   web-checks:
     runs-on: ubuntu-latest
@@ -69,7 +88,24 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm ci
-      - name: Type-check and build
+      # The web's API types are generated from the backend's OpenAPI schema
+      # (web/src/lib/api-types.ts). Regenerate and fail if the committed file
+      # is stale: a backend payload change that was not carried to the web is
+      # then a red build, not a field that is `undefined` at runtime.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: API types are up to date
+        run: |
+          pip install -r requirements.txt
+          cd web && npm run gen:types
+          git diff --exit-code -- src/lib/api-types.ts \
+            || (echo "::error::web/src/lib/api-types.ts is stale. Run: cd web && npm run gen:types" && exit 1)
+      - name: Type-check
+        working-directory: web
+        run: npx tsc --noEmit
+      - name: Build
         working-directory: web
         run: npm run build
 

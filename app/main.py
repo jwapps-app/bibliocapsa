@@ -18,6 +18,7 @@ from .routers import search, files, native_books, lending, reading, shelves, goo
 from .routers import auth as auth_router
 from .routers import calibre_edit, webdav, stats, wishlist, views
 from . import auth as auth_lib
+from .version import __version__
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -79,7 +80,7 @@ _DOCS_ENABLED = os.getenv("DEBUG", "false").lower() in ("1", "true", "yes")
 app = FastAPI(
     title="Bibliocapsa",
     description="Your complete personal library — Calibre ebooks, physical books, lending, and more.",
-    version="2.0.0",
+    version=__version__,
     docs_url="/api/docs" if _DOCS_ENABLED else None,
     redoc_url="/api/redoc" if _DOCS_ENABLED else None,
     openapi_url="/api/openapi.json" if _DOCS_ENABLED else None,
@@ -119,6 +120,22 @@ async def _http_exc_handler(request, exc):
         detail = "Internal server error"
     return JSONResponse(status_code=exc.status_code, content={"detail": detail},
                         headers=getattr(exc, "headers", None))
+
+
+import psycopg2  # noqa: E402
+from .pg_database import DatabaseBusy  # noqa: E402
+
+
+@app.exception_handler(psycopg2.Error)
+@app.exception_handler(DatabaseBusy)
+async def _database_exc_handler(request, exc):
+    # THE place a database failure becomes a response. Routes don't wrap their
+    # bodies in try/except to do this themselves: they let the error propagate
+    # (app/pg_database.py `pg()` has already rolled back and returned the
+    # connection), and the client gets a 503 it can retry.
+    logger.warning("Database error on %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503,
+                        content={"detail": str(exc) if DEBUG else "Internal server error"})
 
 
 @app.exception_handler(Exception)
@@ -165,6 +182,10 @@ async def require_auth(request, call_next):
         request.state.user = user
     return await call_next(request)
 
+# The OpenAPI schema describes the JSON API under /api, which the web and iOS
+# clients are generated from. OPDS (Atom XML), KOSync and WebDAV are other
+# protocols with their own clients, so they are served but not described.
+
 # ── Calibre mirror (reads; writes queue via the calibre_edits overlay) ──────
 app.include_router(health.router,       prefix="/api",               tags=["Health"])
 app.include_router(books.router,        prefix="/api/books",         tags=["Books"])
@@ -176,7 +197,7 @@ app.include_router(covers.router,       prefix="/api/covers",        tags=["Cove
 app.include_router(files.router,        prefix="/api/books",         tags=["Files"])
 app.include_router(sync.router,         prefix="/api/sync",          tags=["Sync"])
 app.include_router(search.router,       prefix="/api/search",        tags=["Full-Text Search"])
-app.include_router(opds.router,         prefix="/opds",              tags=["OPDS"])
+app.include_router(opds.router,         prefix="/opds",              tags=["OPDS"], include_in_schema=False)
 
 # ── Native library (read-write, PostgreSQL) ─────────────────────────────────
 app.include_router(native_books.router, prefix="/api/native/books",  tags=["Native Library"])
@@ -194,10 +215,10 @@ app.include_router(views.router,         prefix="/api/views",         tags=["Sav
 # ── KOReader sync server (KOSync protocol) ──────────────────────────────────
 # Mounted at ROOT (no prefix) so devices can use the same base URL as the app.
 # The Next.js front-end rewrites /healthcheck, /users/* and /syncs/* here too.
-app.include_router(kosync.router,                                     tags=["KOSync"])
+app.include_router(kosync.router,                                     tags=["KOSync"], include_in_schema=False)
 
 # WebDAV for KOReader statistics cloud-sync (auth-exempt at the middleware level;
 # the router does its own HTTP Basic auth). Reachable at <base>/dav.
-app.include_router(webdav.router,        prefix="/dav",               tags=["WebDAV"])
+app.include_router(webdav.router,        prefix="/dav",               tags=["WebDAV"], include_in_schema=False)
 
 # Web UI is served by the Next.js standalone container on port 3001

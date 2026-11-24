@@ -1,29 +1,8 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { KeyRound, Sparkles, Loader, Loader2, CheckCircle, Eye, EyeOff, Save, XCircle, Users, UserPlus, Lock, Send, Mail, RefreshCw, BookMarked, Wrench, SearchX, Upload, BookPlus } from "lucide-react";
-import { api, type CurrentUser } from "@/lib/api";
+import { api, ApiError, orDefault, type Account, type CurrentUser, type NativeEnrichJob, type ReadingMap, type SettingsUpdate, type SettingsView } from "@/lib/api";
 import { KOReaderSettings } from "@/components/KOReaderSettings";
-
-interface SettingsView {
-  hardcover_token_set: boolean; hardcover_token_preview: string | null;
-  smtp_host?: string | null; smtp_port?: string | null; smtp_user?: string | null;
-  smtp_from?: string | null; smtp_tls?: boolean; smtp_password_set?: boolean; smtp_configured?: boolean;
-  auto_enrich?: boolean;
-  stats_min_session_secs?: number;
-  stats_min_book_secs?: number;
-  calibre_server_url?: string | null;
-  calibre_server_user?: string | null;
-  calibre_server_password_set?: boolean;
-  calibre_auto_sync?: boolean;
-  timezone?: string;
-  timezone_configured?: boolean;
-}
-interface EnrichJob {
-  running: boolean; total: number; processed: number;
-  succeeded: number; no_match: number; errors: number;
-  current: string | null; finished_at: string | null;
-  library: { total: number; with_cover: number; no_match: number } | null;
-}
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<SettingsView | null>(null);
@@ -31,12 +10,11 @@ export default function SettingsPage() {
   const [showToken, setShowToken] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [job, setJob] = useState<EnrichJob | null>(null);
+  const [job, setJob] = useState<NativeEnrichJob | null>(null);
   const [starting, setStarting] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── Accounts ──
-  type Account = CurrentUser & { genres?: string[]; can_delete?: boolean };
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [allGenres, setAllGenres] = useState<string[]>([]);
@@ -59,7 +37,7 @@ export default function SettingsPage() {
   const [testTo, setTestTo] = useState("");
 
   // ── Reading → Calibre columns (admin) ──
-  const [readingMap, setReadingMap] = useState<{ read: string | null; progress: string | null; date: string | null }>({ read: null, progress: null, date: null });
+  const [readingMap, setReadingMap] = useState<ReadingMap>({ read: null, progress: null, date: null });
   const [customCols, setCustomCols] = useState<{ label: string; name: string; datatype: string }[]>([]);
   const [readingMsg, setReadingMsg] = useState<string | null>(null);
   const [readingBusy, setReadingBusy] = useState(false);
@@ -81,16 +59,15 @@ export default function SettingsPage() {
   const saveCalibreServer = async () => {
     setCalSrvBusy(true); setCalSrvMsg(null);
     try {
-      const body: Record<string, string> = {
+      const body: SettingsUpdate = {
         calibre_server_url: calSrv.url.trim(),
         calibre_server_user: calSrv.user.trim(),
       };
       if (calSrv.password) body.calibre_server_password = calSrv.password;
-      const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!r.ok) throw new Error("Could not save");
-      setSettings(await r.json());
+      // A refused save always reads "Could not save" here, whatever the server said.
+      setSettings(await api.updateSettings(body).catch(e => { throw e instanceof ApiError ? new Error("Could not save") : e; }));
       setCalSrv(c => ({ ...c, password: "" }));
-      const t = await fetch("/api/settings/calibre-server-test", { method: "POST" }).then(x => x.json());
+      const t = await api.testCalibreServer();
       setCalSrvMsg({ ok: !!t.ok, text: t.detail ?? "" });
     } catch (e) {
       setCalSrvMsg({ ok: false, text: e instanceof Error ? e.message : "Could not save" });
@@ -108,9 +85,7 @@ export default function SettingsPage() {
 
   const saveStatsFilter = async (patch: { stats_min_session_secs?: number; stats_min_book_secs?: number }) => {
     setSettings(s => (s ? { ...s, ...patch } : s));
-    await fetch("/api/settings", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
-    }).catch(() => {});
+    await api.updateSettings(patch).catch(() => {});
   };
 
   const runReadingSync = async () => {
@@ -143,11 +118,9 @@ export default function SettingsPage() {
   const saveSmtp = async () => {
     setSmtpBusy(true); setSmtpMsg(null);
     try {
-      const body: any = { smtp_host: smtp.host, smtp_port: smtp.port, smtp_user: smtp.user, smtp_from: smtp.from, smtp_tls: smtp.tls };
+      const body: SettingsUpdate = { smtp_host: smtp.host, smtp_port: smtp.port, smtp_user: smtp.user, smtp_from: smtp.from, smtp_tls: smtp.tls };
       if (smtp.password) body.smtp_password = smtp.password;
-      const res = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Save failed");
-      setSettings(await res.json());
+      setSettings(await api.updateSettings(body));
       setSmtp(s => ({ ...s, password: "" }));
       setSmtpMsg("Saved.");
       setTimeout(() => setSmtpMsg(null), 2500);
@@ -160,17 +133,16 @@ export default function SettingsPage() {
     if (!to) { setSmtpMsg("Enter a test address"); return; }
     setSmtpBusy(true); setSmtpMsg(null);
     try {
-      const res = await fetch("/api/settings/smtp-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Test failed");
+      await api.testSmtp(to);
       setSmtpMsg(`Test email sent to ${to}.`);
     } catch (e: any) { setSmtpMsg(e.message ?? "Test failed"); }
     finally { setSmtpBusy(false); }
   };
 
   const loadAccounts = useCallback(() => {
-    fetch("/api/auth/users").then(r => r.ok ? r.json() : []).then(setAccounts).catch(() => {});
-    fetch("/api/tags?page_size=500").then(r => r.ok ? r.json() : []).then(
-      (tags: any[]) => setAllGenres(tags.map(t => t.name))
+    orDefault(api.users(), []).then(setAccounts).catch(() => {});
+    orDefault(api.tags(500), []).then(
+      tags => setAllGenres(tags.map(t => t.name))
     ).catch(() => {});
   }, []);
 
@@ -221,7 +193,7 @@ export default function SettingsPage() {
       await api.deleteUser(a.id);
       setAccounts(list => list.filter(x => x.id !== a.id));
       // Who may be deleted can change with the list (e.g. the last admin).
-      fetch("/api/auth/users").then(r => r.ok ? r.json() : null).then(l => { if (l) setAccounts(l); }).catch(() => {});
+      orDefault<Account[] | null>(api.users(), null).then(l => { if (l) setAccounts(l); }).catch(() => {});
       setMemberMsg(`Deleted @${a.username}.`);
       setTimeout(() => setMemberMsg(null), 4000);
     } catch (e: any) { setMemberMsg(e.message ?? "Could not delete account"); }
@@ -239,14 +211,15 @@ export default function SettingsPage() {
   };
 
   const loadSettings = useCallback(() => {
-    fetch("/api/settings").then(r => r.json()).then(setSettings).catch(() => {});
+    api.settings().then(setSettings).catch(() => {});
   }, []);
 
   const loadStatus = useCallback(async () => {
     try {
-      const s: EnrichJob = await fetch("/api/native/books/enrich/status").then(r => r.json());
+      // A refused request reads as "no job": nothing is shown as running and polling stops.
+      const s = await orDefault<NativeEnrichJob | null>(api.nativeEnrichStatus(), null);
       setJob(s);
-      if (!s.running && pollRef.current) {
+      if (!s?.running && pollRef.current) {
         clearInterval(pollRef.current);
         pollRef.current = null;
       }
@@ -274,12 +247,7 @@ export default function SettingsPage() {
   const saveToken = async () => {
     setSaving(true); setSaved(false);
     try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hardcover_token: token }),
-      });
-      const data = await res.json();
+      const data = await api.updateSettings({ hardcover_token: token });
       setSettings(data);
       setToken("");
       setSaved(true);
@@ -291,26 +259,22 @@ export default function SettingsPage() {
     if (!confirm("Remove the saved Hardcover token? Enrichment will fall back to Open Library only.")) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hardcover_token: "" }),
-      });
-      setSettings(await res.json());
+      setSettings(await api.updateSettings({ hardcover_token: "" }));
     } catch {} finally { setSaving(false); }
   };
 
   const startEnrich = async (force = false) => {
     setStarting(true);
     try {
-      await fetch(`/api/native/books/enrich?force=${force}`, { method: "POST" });
+      // The answer is ignored (409 = already running): either way, show the job.
+      await orDefault(api.startNativeEnrich(force), undefined);
       await loadStatus();
       if (!pollRef.current) pollRef.current = setInterval(loadStatus, 1000);
     } catch {} finally { setStarting(false); }
   };
 
   const cancelEnrich = async () => {
-    await fetch("/api/native/books/enrich/cancel", { method: "POST" });
+    await orDefault(api.cancelNativeEnrich(), undefined);
     await loadStatus();
   };
 
@@ -403,8 +367,8 @@ export default function SettingsPage() {
               onChange={async e => {
                 const val = e.target.checked;
                 setSettings(s => (s ? { ...s, auto_enrich: val } : s));
-                const res = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto_enrich: val }) });
-                if (res.ok) setSettings(await res.json());
+                const updated = await orDefault<SettingsView | null>(api.updateSettings({ auto_enrich: val }), null);
+                if (updated) setSettings(updated);
               }}
               style={{ accentColor: "var(--gold)", marginTop: "3px" }} />
             <span style={{ fontFamily: "var(--body)", fontSize: "0.9rem", color: "var(--parchment)" }}>
@@ -678,11 +642,8 @@ export default function SettingsPage() {
                       onChange={async e => {
                         const val = e.target.checked;
                         setSettings(s => (s ? { ...s, calibre_auto_sync: val } : s));
-                        const res = await fetch("/api/settings", {
-                          method: "PUT", headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ calibre_auto_sync: val }),
-                        });
-                        if (!res.ok) setSettings(s => (s ? { ...s, calibre_auto_sync: !val } : s));
+                        const updated = await orDefault<SettingsView | null>(api.updateSettings({ calibre_auto_sync: val }), null);
+                        if (!updated) setSettings(s => (s ? { ...s, calibre_auto_sync: !val } : s));
                         else loadSettings();
                       }} />
                     <span>

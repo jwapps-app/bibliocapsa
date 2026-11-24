@@ -33,14 +33,14 @@ def _port(raw) -> int:
 
 
 def get_config() -> dict:
-    from .routers.settings import get_setting
+    from . import settings_store
     return {
-        "host": get_setting(SMTP_HOST),
-        "port": _port(get_setting(SMTP_PORT)),
-        "user": get_setting(SMTP_USER),
-        "password": get_setting(SMTP_PASSWORD),
-        "from": get_setting(SMTP_FROM) or get_setting(SMTP_USER),
-        "tls": (get_setting(SMTP_TLS) or "true").lower() in ("1", "true", "yes"),
+        "host": settings_store.get_setting(SMTP_HOST),
+        "port": _port(settings_store.get_setting(SMTP_PORT)),
+        "user": settings_store.get_setting(SMTP_USER),
+        "password": settings_store.get_setting(SMTP_PASSWORD),
+        "from": settings_store.get_setting(SMTP_FROM) or settings_store.get_setting(SMTP_USER),
+        "tls": (settings_store.get_setting(SMTP_TLS) or "true").lower() in ("1", "true", "yes"),
     }
 
 

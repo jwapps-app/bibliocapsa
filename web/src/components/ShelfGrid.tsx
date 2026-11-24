@@ -5,11 +5,11 @@ import { VirtuosoGrid } from "react-virtuoso";
 import { COLS_CLASS } from "@/lib/grid";
 import { CoverBadges } from "./CoverBadges";
 import Link from "next/link";
-import { publicUrl, thumbUrl } from "@/lib/api";
+import { publicUrl, thumbUrl, type ShelfBook } from "@/lib/api";
 
 /** Virtualized grid for a shelf's books (can be large, e.g. "Highly Rated").
  *  Only on-screen cards are rendered; windows into the existing <main> scroller. */
-export function ShelfGrid({ books, cols }: { books: any[]; cols: number }) {
+export function ShelfGrid({ books, cols }: { books: ShelfBook[]; cols: number }) {
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
 
@@ -38,7 +38,7 @@ export function ShelfGrid({ books, cols }: { books: any[]; cols: number }) {
   );
 }
 
-function ShelfCard({ book }: { book: any }) {
+function ShelfCard({ book }: { book: ShelfBook }) {
   return (
     <Link prefetch={false} href={book.book_source === "native" ? `/books/${book.book_id}?source=native` : `/books/${book.book_id}`}
       className="group flex flex-col">

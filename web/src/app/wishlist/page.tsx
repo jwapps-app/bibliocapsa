@@ -1,16 +1,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, type WishlistItem } from "@/lib/api";
 import { ArrowLeft, Loader2, Search, Plus, X, Bookmark } from "lucide-react";
-
-type Item = { id: number; title: string; author: string | null; isbn: string | null; cover_url: string | null; notes: string | null; book_id: number | null; book_source: string | null };
 
 const olCover = (isbn?: string | null) => isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false` : null;
 const authorStr = (a: any) => Array.isArray(a) ? a.join(", ") : (a || "");
 
 export default function WishlistPage() {
-  const [items, setItems] = useState<Item[]>([]);
+  const [items, setItems] = useState<WishlistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");

@@ -174,7 +174,7 @@ export default async function BookPage({
               {book.isbn && <MetaItem icon={<Hash className="w-3.5 h-3.5"/>} label={book.isbn} />}
               {/* Format ownership — Digital + Physical, with an admin "remove physical" control */}
               {book.has_physical && (
-                <PhysicalOwnership bookId={book.id} location={book.physical_location} />
+                <PhysicalOwnership bookId={book.id} location={book.physical_location ?? undefined} />
               )}
             </div>
 

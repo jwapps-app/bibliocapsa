@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { VirtuosoGrid } from "react-virtuoso";
-import type { BookSummary } from "@/lib/api";
+import { api, type BookSummary } from "@/lib/api";
 import { BookCard } from "./BookCard";
 import { COLS_CLASS } from "@/lib/grid";
 
@@ -83,14 +83,7 @@ export function InfiniteBooks({ initialItems, initialTotal, pageSize, fetchParam
     stateRef.current.loading = true;
     try {
       const nextPage = s.page + 1;
-      const qs = new URLSearchParams(
-        Object.entries({ ...s.fetchParams, page: nextPage, page_size: s.pageSize })
-          .filter(([, v]) => v !== undefined)
-          .map(([k, v]) => [k, String(v)])
-      ).toString();
-      const res = await fetch(`/api/books?${qs}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await api.books({ ...s.fetchParams, page: nextPage, page_size: s.pageSize });
       // The filter changed while this was in flight: its books belong to the OLD
       // view and must not be appended to (or advance the paging of) the new one.
       if (gen !== generation.current) return;
@@ -98,7 +91,7 @@ export function InfiniteBooks({ initialItems, initialTotal, pageSize, fetchParam
         // Calibre and native books have independent id spaces, so identity is
         // (source, id). Keyed on id alone, native #7 vanished after Calibre #7.
         const existing = new Set(prev.map(bookKey));
-        const fresh = data.items.filter((b: BookSummary) => !existing.has(bookKey(b)));
+        const fresh = data.items.filter(b => !existing.has(bookKey(b)));
         return [...prev, ...fresh];
       });
       setPage(nextPage);

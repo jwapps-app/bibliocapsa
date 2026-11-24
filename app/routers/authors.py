@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query, HTTPException, Request
 from typing import Optional
 from ..database import get_conn
 from ..schemas import Author, AuthorDetail
-from ..queries import summaries_for_rows
+from ..book_cards import summaries_for_rows
 from .. import ttlcache
 from .. import access
 

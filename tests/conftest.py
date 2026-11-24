@@ -1,7 +1,12 @@
 """Hermetic fixtures: a throwaway Calibre-shaped SQLite file, a fake Postgres,
 and a switchable identity. Nothing here touches a real library or database."""
-import os, sqlite3, sys, tempfile, pathlib
+import os, sqlite3, sys, tempfile, pathlib, time
 import pytest
+
+# Date bucketing ("today", the day a session belongs to) follows the server's
+# zone. Pin it so results don't depend on where the tests run.
+os.environ["TZ"] = "UTC"
+time.tzset()
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -63,7 +68,16 @@ class FakePG:
 
 
 import app.pg_database as pgdb          # noqa: E402
-pgdb.get_pg = lambda: FakePG()
+# Every module binds `get_pg` at import time, so it is replaced ONCE, by a
+# dispatcher: the fake by default, the real pool for tests that ask for the
+# `real_pg` fixture (tests/pg_fixtures.py). One process, both kinds of test.
+# A test that needs canned rows swaps the backend, never `get_pg` itself:
+#     monkeypatch.setitem(cf.PG_BACKEND, "get", lambda: MyFake())
+# (Patching `pgdb.get_pg` leaks: a module first imported while the patch is
+# active binds the patched function for the rest of the run.)
+REAL_GET_PG = pgdb.get_pg
+PG_BACKEND = {"get": lambda: FakePG()}
+pgdb.get_pg = lambda: PG_BACKEND["get"]()
 import app.auth as auth                 # noqa: E402
 import app.database as database         # noqa: E402
 database.init_db()
@@ -79,6 +93,9 @@ def as_user():
     def _set(u): _identity["user"] = u
     yield _set
     _identity["user"] = ADMIN
+
+
+from tests.pg_fixtures import real_pg, rich_library, seeded  # noqa: E402,F401
 
 
 @pytest.fixture(scope="session")

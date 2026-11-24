@@ -10,8 +10,9 @@ from fastapi import APIRouter, Request, Query
 from fastapi.responses import Response
 from datetime import datetime, timezone
 from ..database import get_conn
-from ..queries import fetch_authors_for_book
-from .. import access
+from .. import access, shelf_rules, shelf_store
+from ..pg_database import pg
+from ..book_cards import calibre_cover_url
 
 router = APIRouter()
 
@@ -33,7 +34,7 @@ def _esc(s) -> str:
 def _book_entries(conn, base: str, rows, now: str) -> str:
     """Entries for many books with ONE authors query and ONE formats query,
     instead of two per book (a 50-book feed page was 100 queries; the whole
-    library as a shelf feed, thousands). Same markup as _book_entry."""
+    library as a shelf feed, thousands)."""
     rows = list(rows)
     ids = [r["id"] for r in rows]
     authors: dict = {i: [] for i in ids}
@@ -51,22 +52,15 @@ def _book_entries(conn, base: str, rows, now: str) -> str:
     return "".join(_entry_markup(base, r, now, authors[r["id"]], formats[r["id"]]) for r in rows)
 
 
-def _book_entry(conn, base: str, row, now: str) -> str:
-    """An acquisition <entry> with author, cover, and per-format download links."""
-    book_id = row["id"]
-    names = [a.name for a in fetch_authors_for_book(conn, book_id)]
-    fmts = [f["format"] for f in conn.execute("SELECT format FROM data WHERE book = ? ORDER BY format", (book_id,)).fetchall()]
-    return _entry_markup(base, row, now, names, fmts)
-
-
 def _entry_markup(base: str, row, now: str, author_names, fmts) -> str:
     book_id = row["id"]
     author_tags = "".join(f"    <author><name>{_esc(n)}</name></author>\n" for n in author_names)
 
     cover = ""
     if row["has_cover"]:
-        cover = (f'    <link rel="http://opds-spec.org/image" href="{base}/api/covers/{book_id}" type="image/jpeg"/>\n'
-                 f'    <link rel="http://opds-spec.org/image/thumbnail" href="{base}/api/covers/{book_id}" type="image/jpeg"/>\n')
+        href = calibre_cover_url(base, book_id)
+        cover = (f'    <link rel="http://opds-spec.org/image" href="{href}" type="image/jpeg"/>\n'
+                 f'    <link rel="http://opds-spec.org/image/thumbnail" href="{href}" type="image/jpeg"/>\n')
 
     acquisitions = ""
     for f in fmts:
@@ -353,26 +347,9 @@ def _entries_for_ids(cal, base: str, cal_ids, allowed, now: str) -> str:
 def opds_shelves(request: Request):
     base = ""  # root-relative hrefs so clients resolve against the URL they reached us on
     now = datetime.now(tz=timezone.utc).isoformat()
-    from .shelves import _pg, _ensure_tables
-    _ensure_tables()
-    user = getattr(request.state, "user", None) or {}
-    conn = _pg()
-    try:
-        cur = conn.cursor()
-        # Same visibility rule as /api/shelves: your own, shared, or legacy
-        # (owner_id NULL). This feed used to list EVERY user's private shelves.
-        cur.execute(
-            """SELECT s.id, s.name, s.is_smart,
-                      CASE WHEN s.is_smart THEN NULL
-                           ELSE (SELECT COUNT(*) FROM shelf_books sb WHERE sb.shelf_id = s.id) END AS c
-               FROM shelves s
-               WHERE s.owner_id = %s OR s.owner_id IS NULL OR s.is_shared
-               ORDER BY s.is_smart DESC, s.name ASC""",
-            (user.get("id"),),
-        )
-        rows = cur.fetchall()
-    finally:
-        conn.close()
+    # Same visibility rule as /api/shelves (shelf_store): your own, shared, or
+    # legacy shelves. This feed used to list EVERY user's private shelves.
+    rows = shelf_store.visible_to(getattr(request.state, "user", None))
 
     entries = "".join(
         f"""  <entry>
@@ -380,7 +357,7 @@ def opds_shelves(request: Request):
     <title>{_esc(r["name"])}</title>
     <updated>{now}</updated>
     <link rel="subsection" href="{base}/opds/shelves/{r["id"]}" type="{OPDS_ACQUISITION}"/>
-    <content type="text">{"Smart shelf" if r["is_smart"] else str(r["c"]) + " books"}</content>
+    <content type="text">{"Smart shelf" if r["is_smart"] else str(r["book_count"]) + " books"}</content>
   </entry>
 """ for r in rows)
     return _nav_feed("urn:bibliocapsa:shelves:nav", "Shelves",
@@ -396,10 +373,7 @@ def opds_wishlist(request: Request):
 
     cal_ids = []
     if user:
-        from .wishlist import _pg
-        conn = _pg()
-        try:
-            cur = conn.cursor()
+        with pg() as cur:
             cur.execute(
                 "SELECT book_id FROM wishlist "
                 "WHERE user_id=%s AND book_source='calibre' AND book_id IS NOT NULL "
@@ -407,8 +381,6 @@ def opds_wishlist(request: Request):
                 (user["id"],),
             )
             cal_ids = [r["book_id"] for r in cur.fetchall()]
-        finally:
-            conn.close()
 
     # Only owned Calibre books are downloadable; render those (access-filtered).
     with get_conn() as cal:
@@ -426,32 +398,19 @@ def opds_shelf_books(shelf_id: int, request: Request):
     user = getattr(request.state, "user", None)
     username = user.get("username") if user else None
 
-    from .shelves import _pg, _resolve_smart_shelf
-    conn = _pg()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM shelves WHERE id = %s", (shelf_id,))
-        shelf = cur.fetchone()
-        # Visibility: own shelf, or a shared / legacy (owner_id NULL) one --
-        # mirrors /api/shelves/{id}/books. Another user's private shelf is a
-        # 404 here, not a 403, so it can't be enumerated by id.
-        if shelf and not (shelf["owner_id"] is None or shelf["is_shared"]
-                          or (user and shelf["owner_id"] == user["id"])):
-            shelf = None
-        title = shelf["name"] if shelf else "Shelf"
-        cal_ids = []
-        if shelf and shelf["is_smart"] and shelf["smart_rules"]:
-            for b in _resolve_smart_shelf(dict(shelf["smart_rules"]), base, username=username, allowed=allowed):
-                if b.book_source == "calibre":
-                    cal_ids.append(b.book_id)
-        elif shelf:
-            cur.execute(
-                "SELECT book_id FROM shelf_books WHERE shelf_id = %s AND book_source = 'calibre' ORDER BY added_at DESC",
-                (shelf_id,),
-            )
-            cal_ids = [r["book_id"] for r in cur.fetchall()]
-    finally:
-        conn.close()
+    # Visibility mirrors /api/shelves/{id}/books (shelf_store.can_see). Another
+    # user's private shelf is an empty feed here, not a 403, so it can't be
+    # enumerated by id.
+    shelf = shelf_store.get(shelf_id)
+    if shelf and not shelf_store.can_see(shelf, user):
+        shelf = None
+    title = shelf["name"] if shelf else "Shelf"
+    refs = []
+    if shelf and shelf["is_smart"] and shelf["smart_rules"]:
+        refs = shelf_rules.resolve(dict(shelf["smart_rules"]), username=username, allowed=allowed)
+    elif shelf:
+        refs = shelf_store.manual_refs(shelf_id)
+    cal_ids = [bid for src, bid, _ in refs if src == "calibre"]
 
     # Only Calibre books have downloadable files; render those (access-filtered).
     with get_conn() as cal:

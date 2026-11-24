@@ -1,14 +1,15 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import { Upload, CheckCircle, AlertCircle, Loader, Trash2 } from "lucide-react";
+import { api, ApiError, orDefault, type ImportResult, type ImportShelfPreview, type ImportSummary } from "@/lib/api";
 
 export default function ImportPage() {
   const [status, setStatus] = useState<"idle"|"selecting"|"uploading"|"running"|"complete"|"error">("idle");
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string>("");
   const [progress, setProgress] = useState(0);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState<any>(null);
+  const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [undoing, setUndoing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   // Physical-shelf selection step
@@ -26,14 +27,14 @@ export default function ImportPage() {
   const startPolling = () => {
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(async () => {
-      const s = await fetch("/api/goodreads/import/status").then(r => r.json());
+      const s = await api.importStatus();
       setProgress(s.progress ?? 0);
       setTotal(s.total ?? 0);
       if (s.status === "complete") {
         if (pollRef.current) clearInterval(pollRef.current);
         setStatus("complete");
-        setResult(s.result);
-        fetch("/api/goodreads/import/summary").then(r => r.json()).then(setSummary);
+        setResult(s.result ?? null);
+        api.importSummary().then(setSummary);
       } else if (s.status === "error") {
         if (pollRef.current) clearInterval(pollRef.current);
         setStatus("error");
@@ -44,10 +45,10 @@ export default function ImportPage() {
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
   useEffect(() => {
-    fetch("/api/goodreads/import/summary").then(r => r.json()).then(setSummary).catch(() => {});
+    api.importSummary().then(setSummary).catch(() => {});
     // Re-attach to an import still running on the server (e.g. after navigating
     // away and back) so live progress shows again instead of the upload screen.
-    fetch("/api/goodreads/import/status").then(r => r.json()).then(s => {
+    api.importStatus().then(s => {
       if (s.status === "running") {
         setStatus("running"); setProgress(s.progress ?? 0); setTotal(s.total ?? 0); startPolling();
       }
@@ -61,10 +62,8 @@ export default function ImportPage() {
     setStatus("selecting");
     setPreviewing(true);
     try {
-      const form = new FormData();
-      form.append("file", f);
-      const res = await fetch("/api/goodreads/preview-shelves", { method: "POST", body: form });
-      const data = await res.json();
+      // A refused file (not a CSV, too large) reads as a file with no shelves.
+      const data = await orDefault<Partial<ImportShelfPreview>>(api.previewImportShelves(f), {});
       setShelves(data.shelves ?? []);
       setSelected(new Set(data.saved_physical ?? []));
       setAutoEnrich(data.auto_enrich ?? true);
@@ -83,17 +82,13 @@ export default function ImportPage() {
     setStatus("uploading");
     setError("");
     try {
-      const form = new FormData();
-      form.append("file", f);
-      form.append("physical_shelves", physical.join(","));
-      form.append("auto_enrich", String(autoEnrich));
-      const res = await fetch("/api/goodreads/import", { method: "POST", body: form });
-      if (!res.ok) throw new Error(await res.text());
+      await api.startImport(f, physical, autoEnrich);
       setStatus("running");
       startPolling();
     } catch (e: any) {
       setStatus("error");
-      setError(e.message);
+      // A refusal shows the server's reply as it came.
+      setError(e instanceof ApiError ? e.body : e.message);
     }
   };
 
@@ -101,8 +96,7 @@ export default function ImportPage() {
     if (!confirm("This will remove all imported Goodreads data — ratings, shelves, ownership info, and physical books added by the import. Continue?")) return;
     setUndoing(true);
     try {
-      const res = await fetch("/api/goodreads/import", { method: "DELETE" });
-      const data = await res.json();
+      const data = await api.undoImport();
       setSummary({ imported: false });
       setStatus("idle");
       setResult(null);

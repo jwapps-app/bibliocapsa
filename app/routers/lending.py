@@ -14,11 +14,12 @@ router = APIRouter()
 # Lending is owner-managed (tracks who borrowed physical books) and exposes
 # borrower PII, so every endpoint is admin-only.
 from ..auth import require_admin as _require_admin
+from ..schemas import BookSource
 
 
 class LoanCreate(BaseModel):
     book_id: int
-    book_source: str = "native"  # native or calibre
+    book_source: BookSource = "native"
     borrower_name: str
     borrower_email: Optional[str] = None
     borrower_phone: Optional[str] = None
@@ -50,7 +51,9 @@ class Loan(BaseModel):
     has_cover: bool = False
 
 
-from ..pg_database import get_pg as _pg
+from .. import book_cards
+from ..database import get_conn
+from ..pg_database import pg
 
 
 def _to_loan(row: dict) -> Loan:
@@ -67,33 +70,22 @@ def _enrich(loans: list[Loan]) -> list[Loan]:
 
     cal_map: dict = {}
     if cal_ids:
-        try:
-            from ..database import get_conn
-            with get_conn() as conn:
-                ph = ",".join("?" * len(cal_ids))
-                for r in conn.execute(f"SELECT id, title, has_cover FROM books WHERE id IN ({ph})", cal_ids):
-                    cal_map[r["id"]] = (r["title"], bool(r["has_cover"]))
-        except Exception:
-            pass
+        with get_conn() as conn:
+            cal_map = book_cards.calibre_briefs(conn, cal_ids)
 
     nat_map: dict = {}
     if nat_ids:
-        try:
-            conn = _pg()
-            cur = conn.cursor()
+        with pg() as cur:
             cur.execute("SELECT id, title, cover_url FROM native_books WHERE id = ANY(%s)", (nat_ids,))
-            for r in cur.fetchall():
-                nat_map[r["id"]] = (r["title"], r["cover_url"])
-            conn.close()
-        except Exception:
-            pass
+            nat_map = {r["id"]: (r["title"], r["cover_url"]) for r in cur.fetchall()}
 
     for l in loans:
         if l.book_source == "calibre" and l.book_id in cal_map:
-            title, has_cover = cal_map[l.book_id]
-            l.book_title = title
-            l.has_cover = has_cover
-            l.cover_url = f"/api/covers/{l.book_id}" if has_cover else None
+            row = cal_map[l.book_id]
+            l.book_title = row["title"]
+            l.has_cover = bool(row["has_cover"])
+            # Root-relative on purpose: the loans view is rendered by the web app only.
+            l.cover_url = book_cards.calibre_cover_url("", l.book_id) if l.has_cover else None
         elif l.book_source == "native" and l.book_id in nat_map:
             title, cover = nat_map[l.book_id]
             l.book_title = title
@@ -109,35 +101,22 @@ def list_loans(
     borrower: Optional[str] = Query(None),
 ):
     _require_admin(request)
-    try:
-        conn = _pg()
-        cur = conn.cursor()
-        conditions = ["1=1"]
-        params = []
-
-        if active_only:
-            conditions.append("returned_date IS NULL")
-        if borrower:
-            conditions.append("borrower_name ILIKE %s")
-            params.append(f"%{borrower}%")
-
-        where = " AND ".join(conditions)
-        cur.execute(f"SELECT * FROM lending WHERE {where} ORDER BY loan_date DESC", params)
+    conditions, params = ["1=1"], []
+    if active_only:
+        conditions.append("returned_date IS NULL")
+    if borrower:
+        conditions.append("borrower_name ILIKE %s")
+        params.append(f"%{borrower}%")
+    with pg() as cur:
+        cur.execute(f"SELECT * FROM lending WHERE {' AND '.join(conditions)} ORDER BY loan_date DESC", params)
         rows = cur.fetchall()
-        conn.close()
-        return _enrich([_to_loan(dict(r)) for r in rows])
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning("lending query failed: %s", e)
-        raise HTTPException(status_code=503, detail="Database unavailable")
+    return _enrich([_to_loan(dict(r)) for r in rows])
 
 
 @router.post("", response_model=Loan, status_code=201, summary="Create a loan (admin)")
 def create_loan(loan: LoanCreate, request: Request):
     admin = _require_admin(request)
-    try:
-        conn = _pg()
-        cur = conn.cursor()
+    with pg() as cur:
         cur.execute(
             """
             INSERT INTO lending
@@ -150,56 +129,32 @@ def create_loan(loan: LoanCreate, request: Request):
             (loan.book_id, loan.book_source, loan.borrower_name, loan.borrower_email,
              loan.borrower_phone, admin["id"], loan.due_date, loan.notes)
         )
-        row = cur.fetchone()
-        conn.commit()
-        conn.close()
-        return _to_loan(dict(row))
-    except Exception:
-        raise HTTPException(status_code=503, detail="Database error")
+        return _to_loan(dict(cur.fetchone()))
 
 
 @router.put("/{loan_id}", response_model=Loan, summary="Update a loan (return, extend) (admin)")
 def update_loan(loan_id: int, updates: LoanUpdate, request: Request):
     _require_admin(request)
-    try:
-        conn = _pg()
-        cur = conn.cursor()
-        fields = {k: v for k, v in updates.model_dump().items() if v is not None}
-        if not fields:
-            raise HTTPException(status_code=400, detail="No fields to update")
-
-        set_clause = ", ".join(f"{k} = %s" for k in fields)
-        values = list(fields.values()) + [loan_id]
-
-        cur.execute(
-            f"UPDATE lending SET {set_clause} WHERE id = %s RETURNING *",
-            values
-        )
+    fields = {k: v for k, v in updates.model_dump().items() if v is not None}
+    if not fields:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    # Column names come from the LoanUpdate model's own field names, never the client.
+    set_clause = ", ".join(f"{k} = %s" for k in fields)
+    with pg() as cur:
+        cur.execute(f"UPDATE lending SET {set_clause} WHERE id = %s RETURNING *",
+                    list(fields.values()) + [loan_id])
         row = cur.fetchone()
-        conn.commit()
-        conn.close()
-        if not row:
-            raise HTTPException(status_code=404, detail=f"Loan {loan_id} not found")
-        return _to_loan(dict(row))
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=503, detail="Database error")
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Loan {loan_id} not found")
+    return _to_loan(dict(row))
 
 
 @router.get("/overdue", response_model=list[Loan], summary="Get overdue loans (admin)")
 def get_overdue(request: Request):
     _require_admin(request)
-    try:
-        conn = _pg()
-        cur = conn.cursor()
+    with pg() as cur:
         cur.execute(
             "SELECT * FROM lending WHERE returned_date IS NULL AND due_date < NOW() ORDER BY due_date ASC"
         )
         rows = cur.fetchall()
-        conn.close()
-        return _enrich([_to_loan(dict(r)) for r in rows])
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning("lending query failed: %s", e)
-        raise HTTPException(status_code=503, detail="Database unavailable")
+    return _enrich([_to_loan(dict(r)) for r in rows])

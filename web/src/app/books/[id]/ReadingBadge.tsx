@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BookOpen, X, Loader2 } from "lucide-react";
+import { api, orDefault } from "@/lib/api";
 
 /** Shows "Currently reading · NN%" if the signed-in user has KOReader progress
  *  for this book (synced via KOSync). Renders nothing otherwise. Includes a
@@ -12,9 +13,8 @@ export function ReadingBadge({ bookId }: { bookId: number }) {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    fetch("/api/reading/current")
-      .then(r => (r.ok ? r.json() : []))
-      .then((rows: any[]) => {
+    orDefault(api.currentReading(), [])
+      .then(rows => {
         const hit = rows.find(b => b.book_id === bookId && b.book_source === "calibre");
         if (hit && hit.percentage != null) setPct(hit.percentage);
       })
@@ -25,7 +25,8 @@ export function ReadingBadge({ bookId }: { bookId: number }) {
     if (!confirm("Remove this book from Currently Reading and reset its progress to unread?")) return;
     setBusy(true);
     try {
-      await fetch(`/api/reading/book/${bookId}`, { method: "DELETE" });
+      // The answer is ignored: the badge is dismissed either way.
+      await orDefault(api.clearBookProgress(bookId), undefined);
       setDone(true);
     } finally { setBusy(false); }
   };

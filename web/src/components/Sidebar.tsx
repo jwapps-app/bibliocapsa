@@ -2,13 +2,11 @@
 import { useState, useEffect } from "react";
 import { Grid, Layers, Users, Tag, ChevronLeft, ChevronRight, ArrowLeftRight, Plus, Sparkles, Settings, Menu, X, LogOut, BarChart3, Bookmark } from "lucide-react";
 import clsx from "clsx";
-import { api, type CurrentUser, type SavedView } from "@/lib/api";
+import { api, orDefault, type CurrentUser, type NavCounts, type SavedView, type Shelf } from "@/lib/api";
 import { configToHref, describeConfig } from "@/lib/savedViews";
 import { ThemePicker } from "@/components/ThemePicker";
 import { BookLogo } from "@/components/BookLogo";
 import Link from "next/link";
-
-interface ShelfItem { id: number; name: string; is_smart: boolean; book_count: number; }
 
 interface SidebarProps {
   currentParams: Record<string, string | undefined>;
@@ -18,22 +16,21 @@ interface SidebarProps {
 export function Sidebar({ currentParams, bookCount }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [shelves, setShelves] = useState<ShelfItem[]>([]);
+  const [shelves, setShelves] = useState<Shelf[]>([]);
   const [showNewShelf, setShowNewShelf] = useState(false);
   const [newShelfName, setNewShelfName] = useState("");
   const [user, setUser] = useState<CurrentUser | null>(null);
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [counts, setCounts] = useState<NavCounts>({});
   const [savedViews, setSavedViews] = useState<SavedView[]>([]);
   const activeView = currentParams.view;
   const activeShelf = currentParams.shelf ? Number(currentParams.shelf) : null;
 
   useEffect(() => {
-    fetch("/api/shelves")
-      .then(r => (r.ok ? r.json() : []))
+    orDefault(api.shelves(), [])
       .then(d => setShelves(Array.isArray(d) ? d : []))  // never let a bad response crash the app
       .catch(() => {});
     api.me().then(setUser).catch(() => {});
-    fetch("/api/counts").then(r => (r.ok ? r.json() : {})).then(d => setCounts(d || {})).catch(() => {});
+    orDefault(api.counts(), {}).then(d => setCounts(d || {})).catch(() => {});
     api.savedViews().then(setSavedViews).catch(() => {});
   }, []);
 
@@ -61,20 +58,16 @@ export function Sidebar({ currentParams, bookCount }: SidebarProps) {
 
   const deleteShelf = async (shelfId: number) => {
     if (!confirm("Delete this shelf?")) return;
-    await fetch(`/api/shelves/${shelfId}`, { method: "DELETE" });
+    // The answer is ignored: the shelf leaves the list either way.
+    await orDefault(api.deleteShelf(shelfId), undefined);
     setShelves(prev => prev.filter(s => s.id !== shelfId));
     if (activeShelf === shelfId) window.location.href = "/";
   };
 
   const createShelf = async () => {
     if (!newShelfName.trim()) return;
-    const res = await fetch("/api/shelves", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newShelfName.trim(), is_smart: false }),
-    });
-    if (res.ok) {
-      const shelf = await res.json();
+    const shelf = await orDefault<Shelf | null>(api.createShelf({ name: newShelfName.trim(), is_smart: false }), null);
+    if (shelf) {
       setShelves(prev => [...prev, shelf]);
       setNewShelfName("");
       setShowNewShelf(false);
@@ -107,7 +100,7 @@ export function Sidebar({ currentParams, bookCount }: SidebarProps) {
             ? activeView === view
             : href === "/" && !activeView && !activeShelf && !currentParams.search &&
               !currentParams.series_id && !currentParams.author_id && !currentParams.tag_id;
-          const count = countKey ? counts[countKey] : undefined;
+          const count = countKey ? counts[countKey as keyof NavCounts] : undefined;
           return (
             <Link key={href} href={href} onClick={onNavigate}
               className="flex items-center gap-3 px-3 py-2 rounded-sm transition-all"
